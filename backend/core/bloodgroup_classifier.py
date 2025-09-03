@@ -4,6 +4,8 @@ import cv2
 from tensorflow.keras.models import load_model
 from tensorflow.keras.preprocessing import image
 import logging
+import requests
+import tempfile
 
 logger = logging.getLogger(__name__)
 
@@ -11,20 +13,71 @@ class BloodGroupClassifier:
     def __init__(self):
         self.model = None
         self.model_path = os.path.join(os.path.dirname(__file__), 'bloodgroup_model_20250823-140933.h5')
+        self.s3_url = "https://team3thesis.s3.us-east-1.amazonaws.com/models/backend/core%5Cbloodgroup_model_20250823-140933.h5"
         self.load_model()
         
         # Blood group classes based on the Kaggle dataset
         self.blood_groups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
     
-    def load_model(self):
-        """Load the blood group classification model"""
+    def load_model_from_s3_url(self, url, cache_path=None):
+        """
+        Load Keras model directly from S3 URL using requests with local caching
+        """
         try:
+            logger.info(f"Downloading blood group model from: {url}")
+            response = requests.get(url, stream=True)
+            response.raise_for_status()
+            
+            with tempfile.NamedTemporaryFile(suffix='.h5', delete=False) as tmp:
+                total_size = int(response.headers.get('content-length', 0))
+                downloaded = 0
+                
+                for chunk in response.iter_content(chunk_size=8192):
+                    if chunk:
+                        tmp.write(chunk)
+                        downloaded += len(chunk)
+                        if total_size > 0 and downloaded % (1024 * 1024) == 0:  # Log every MB
+                            percent = (downloaded / total_size) * 100
+                            logger.info(f"Download progress: {percent:.1f}%")
+                
+                tmp.flush()
+                logger.info(f"Blood group model downloaded successfully ({downloaded} bytes)")
+                
+                # Load the model from temporary file
+                model = load_model(tmp.name)
+                
+                # Cache the model locally if cache_path is provided
+                if cache_path:
+                    try:
+                        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                        import shutil
+                        shutil.copy2(tmp.name, cache_path)
+                        logger.info(f"Blood group model cached to: {cache_path}")
+                    except Exception as e:
+                        logger.warning(f"Failed to cache blood group model: {e}")
+                
+                # Clean up temporary file
+                os.unlink(tmp.name)
+                
+                return model
+                
+        except Exception as e:
+            raise Exception(f"Failed to download and load blood group model from S3: {e}")
+    
+    def load_model(self):
+        """Load the blood group classification model with smart caching"""
+        try:
+            # First, try to load from local cache
             if os.path.exists(self.model_path):
+                logger.info(f"Loading cached blood group model from: {self.model_path}")
                 self.model = load_model(self.model_path)
-                logger.info(f"Blood group model loaded successfully from {self.model_path}")
-            else:
-                logger.error(f"Blood group model not found at {self.model_path}")
-                raise FileNotFoundError(f"Model file not found: {self.model_path}")
+                return
+            
+            # If no local cache, download from S3 and cache it
+            logger.info("No local cache found, downloading blood group model from S3...")
+            self.model = self.load_model_from_s3_url(self.s3_url, cache_path=self.model_path)
+            logger.info("Blood group model loaded and cached successfully")
+                        
         except Exception as e:
             logger.error(f"Error loading blood group model: {e}")
             raise

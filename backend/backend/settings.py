@@ -11,23 +11,46 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 from pathlib import Path
+import os
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+# LOAD ENVIRONMENT VARIABLES FROM .env FILE
+try:
+    from dotenv import load_dotenv
+    env_file = BASE_DIR / '.env'
+    load_dotenv(env_file)
 
+except ImportError:
+
+    import subprocess
+    import sys
+    subprocess.check_call([sys.executable, '-m', 'pip', 'install', 'python-dotenv'])
+    from dotenv import load_dotenv
+    env_file = BASE_DIR / '.env'
+    load_dotenv(env_file)
+  
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-r+x&j)=-fbr4^+&oxc#3^a(!v&z6(60o7sqdu1^=+b#%4c!f&d'
+SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'your-default-secret-key')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.getenv('DEBUG', 'False').lower() == 'true'
 
-# Allow access from your local network for mobile testing
-ALLOWED_HOSTS = ['127.0.0.1', 'localhost', '0.0.0.0', '.ngrok-free.app', '.ngrok.io']
-# The .ngrok-free.app and .ngrok.io wildcards allow any ngrok subdomain
+# Secure ALLOWED_HOSTS for production
+ALLOWED_HOSTS = [
+    'localhost',
+    '127.0.0.1',
+    '.herokuapp.com',  # Allow all Heroku subdomains
+    '.ngrok-free.app',  # For development testing
+    '.ngrok.io',  # For development testing
+]
+
+# Add your specific Heroku app domain when you create it
+# ALLOWED_HOSTS.append('your-app-name.herokuapp.com')
 
 
 # Application definition
@@ -42,16 +65,11 @@ INSTALLED_APPS = [
     'rest_framework',
     'corsheaders',
     'core',
+    'storages'
 
 ]
 
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:3000",
-]
 
-CORS_ALLOW_CREDENTIALS = True
-
-CORS_ALLOW_ALL_ORIGINS = True
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
@@ -83,15 +101,29 @@ TEMPLATES = [
 WSGI_APPLICATION = 'backend.wsgi.application'
 
 
-# Database
+# Database - PostgreSQL for production (Heroku), SQLite for development
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+# Use DATABASE_URL from Heroku if available, otherwise use local PostgreSQL
+import dj_database_url
+
+if os.getenv('DATABASE_URL'):
+    # Production database (Heroku PostgreSQL)
+    DATABASES = {
+        'default': dj_database_url.parse(os.getenv('DATABASE_URL'))
     }
-}
+else:
+    # Local development database
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.getenv('DB_NAME'),
+            'USER': os.getenv('DB_USER'),
+            'PASSWORD': os.getenv('DB_PASSWORD'),
+            'HOST': os.getenv('DB_HOST'),
+            'PORT': os.getenv('DB_PORT'),
+        }
+    }
 
 
 # Password validation
@@ -125,16 +157,116 @@ USE_I18N = True
 USE_TZ = True
 
 
-# Static files (CSS, JavaScript, Images)
-# https://docs.djangoproject.com/en/5.2/howto/static-files/
-
-STATIC_URL = 'static/'
-
-# Media files configuration
-MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
-
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+
+CORS_ALLOW_CREDENTIALS = True
+
+
+AWS_LOCATION = 'static'
+AWS_MEDIA_LOCATION = 'media'
+
+STATIC_URL = 'static/'
+STATICFILES_DIRS = [
+    BASE_DIR / "static_my_project",
+]
+STATIC_ROOT = os.path.join(BASE_DIR, 'static', 'static_root')
+
+MEDIA_URL = 'media/'
+MEDIA_ROOT = os.path.join(BASE_DIR, 'media', 'media_root')
+
+# AWS S3 Security Configuration - ENHANCED FOR ENCRYPTION
+AWS_ACCESS_KEY_ID = os.getenv('AWS_ACCESS_KEY_ID')
+AWS_SECRET_ACCESS_KEY = os.getenv('AWS_SECRET_ACCESS_KEY')
+AWS_STORAGE_BUCKET_NAME = os.getenv('AWS_STORAGE_BUCKET_NAME')
+AWS_S3_REGION_NAME = os.getenv('AWS_S3_REGION_NAME', 'us-east-1')
+AWS_S3_CUSTOM_DOMAIN = os.getenv('AWS_S3_CUSTOM_DOMAIN')
+AWS_S3_FILE_OVERWRITE = os.getenv('AWS_S3_FILE_OVERWRITE', 'False') == 'True'
+
+# FORCE ENCRYPTION - This ensures all uploads are encrypted
+AWS_DEFAULT_ACL = 'private'  # Make all files private by default
+AWS_S3_OBJECT_PARAMETERS = {
+    'CacheControl': 'max-age=86400',  # Cache for 24 hours
+    'ServerSideEncryption': 'AES256',  # FORCE ENCRYPTION ON EVERY UPLOAD
+    'ACL': 'private',  # Force private ACL
+    'ContentDisposition': 'attachment',  # Force download instead of inline viewing
+    'Metadata': {
+        'uploaded-by': 'fingerprint-app',
+        'security-level': 'high',
+        'content-policy': 'restricted'
+    }
+}
+AWS_S3_USE_SSL = True  # Force HTTPS
+AWS_S3_VERIFY = True  # Verify SSL certificates
+AWS_QUERYSTRING_AUTH = True  # Use signed URLs for access
+AWS_QUERYSTRING_EXPIRE = 1800  # URLs expire after 30 minutes (more secure)
+AWS_S3_SIGNATURE_VERSION = 's3v4'  # Use latest signature version
+
+# Additional Security
+AWS_PRELOAD_METADATA = True
+AWS_S3_ADDRESSING_STYLE = 'virtual'
+
+STORAGES = {
+    "default": {
+        "BACKEND": "storages.backends.s3boto3.S3Boto3Storage",
+        "OPTIONS": {
+            "location": AWS_MEDIA_LOCATION,
+            "default_acl": AWS_DEFAULT_ACL,
+            "querystring_auth": AWS_QUERYSTRING_AUTH,
+            "querystring_expire": AWS_QUERYSTRING_EXPIRE,
+            "object_parameters": AWS_S3_OBJECT_PARAMETERS,
+            "use_ssl": AWS_S3_USE_SSL,
+            "signature_version": AWS_S3_SIGNATURE_VERSION,
+            "addressing_style": AWS_S3_ADDRESSING_STYLE,
+        },
+    },
+    "staticfiles": {
+        "BACKEND": "storages.backends.s3boto3.S3StaticStorage",
+        "OPTIONS": {
+            "location": AWS_LOCATION,
+            "default_acl": 'public-read',  # Static files can be public
+            "querystring_auth": False,  # Static files don't need signing
+        },
+    },
+}
+
+
+# Security Settings - Enhanced for Production
+SECURE_SSL_REDIRECT = not DEBUG and not os.getenv('DISABLE_SSL_REDIRECT')  # Allow disabling for testing
+SECURE_HSTS_SECONDS = 31536000 if not DEBUG else 0  # 1 year HSTS
+SECURE_HSTS_INCLUDE_SUBDOMAINS = not DEBUG
+SECURE_HSTS_PRELOAD = not DEBUG
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_BROWSER_XSS_FILTER = True
+X_FRAME_OPTIONS = 'DENY'
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+
+# Force HTTPS proxy headers (required for Heroku)
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# Trust Heroku's proxy
+USE_X_FORWARDED_HOST = True
+USE_X_FORWARDED_PORT = True
+
+# Session Security
+SESSION_COOKIE_SECURE = not DEBUG  # HTTPS only in production
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_AGE = 3600  # 1 hour
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+
+# CSRF Protection
+CSRF_COOKIE_SECURE = not DEBUG  # HTTPS only in production
+CSRF_COOKIE_HTTPONLY = True
+CSRF_USE_SESSIONS = True
+
+# File Upload Security
+FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10MB
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10MB
+FILE_UPLOAD_PERMISSIONS = 0o644
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 100
+
+CORS_ALLOW_ALL_ORIGINS = DEBUG  # Only allow all origins in development

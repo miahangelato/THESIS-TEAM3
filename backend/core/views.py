@@ -13,8 +13,53 @@ from django.http import JsonResponse
 from django.conf import settings
 from .encryption_utils import encryption_service
 from .backend_decryption import backend_decryption
+import logging
+
+logger = logging.getLogger(__name__)
 
 api = NinjaAPI()
+
+@api.get("/health/")
+def health_check(request):
+    """
+    Health check endpoint that ensures models are loaded
+    Use this to warm up the application after deployment
+    """
+    try:
+        # Check if models are cached locally
+        fingerprint_cache = os.path.join(settings.BASE_DIR, "core", "improved_pattern_cnn_model.h5")
+        bloodgroup_cache = os.path.join(settings.BASE_DIR, "core", "bloodgroup_model_20250823-140933.h5")
+        
+        models_status = {
+            "fingerprint_model_cached": os.path.exists(fingerprint_cache),
+            "bloodgroup_model_cached": os.path.exists(bloodgroup_cache),
+        }
+        
+        # Try to load models to ensure they work (this will download if not cached)
+        if not models_status["fingerprint_model_cached"]:
+            logger.info("Fingerprint model not cached, triggering download...")
+            from .fingerprint_classifier_utils import model  # This will download and cache
+            models_status["fingerprint_model_cached"] = True
+            
+        if not models_status["bloodgroup_model_cached"]:
+            logger.info("Blood group model not cached, triggering download...")
+            from .bloodgroup_classifier import BloodGroupClassifier
+            classifier = BloodGroupClassifier()  # This will download and cache
+            models_status["bloodgroup_model_cached"] = True
+        
+        return {
+            "status": "healthy",
+            "models": models_status,
+            "message": "All models loaded and ready"
+        }
+        
+    except Exception as e:
+        logger.error(f"Health check failed: {e}")
+        return JsonResponse({
+            "status": "unhealthy",
+            "error": str(e),
+            "message": "Models not ready"
+        }, status=503)
 
 @api.post("/identify-blood-group-from-participant/")
 def identify_blood_group_from_participant(request, participant_id: int = Query(...)):
